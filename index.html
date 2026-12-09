@@ -1,0 +1,813 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Погода — Шале</title>
+  <style>
+    :root {
+      --sky-top: #1d4e89;
+      --sky-mid: #4a89c2;
+      --sky-bot: #8cb8de;
+      --scene-bottom: #334659;
+      --dock-bg: #22303e;
+      --text-main: #ffffff;
+      --text-sub: rgba(255, 255, 255, 0.86);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--dock-bg);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+    }
+
+    .app {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    /* Слой 1: Небесная подложка (динамический градиент по времени суток и погоде) */
+    .layer-sky {
+      position: absolute;
+      inset: 0 0 70px 0;
+      z-index: 1;
+      background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 52%, var(--sky-bot) 100%);
+      transition: background 1s ease;
+    }
+
+    /* Слой 2: Солнце / Луна (идет позади цифр и позади PNG-сосен/домика) */
+    .layer-celestial {
+      position: absolute;
+      inset: 0 0 70px 0;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .horizon-glow {
+      position: absolute;
+      left: -20%;
+      right: -20%;
+      bottom: 8%;
+      height: 48%;
+      background: radial-gradient(ellipse at var(--sun-x, 62%) 75%, var(--glow-color, rgba(255, 214, 138, 0.55)) 0%, transparent 72%);
+      transition: opacity 0.8s ease;
+    }
+
+    .celestial-body {
+      position: absolute;
+      left: var(--sun-x, 62%);
+      top: var(--sun-y, 34%);
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      transition: left 1s cubic-bezier(0.22, 1, 0.36, 1), top 1s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.8s ease;
+      background: radial-gradient(circle, #fffdf0 0%, #ffe07d 44%, rgba(255, 194, 88, 0.45) 72%, rgba(255, 174, 66, 0) 100%);
+      box-shadow:
+        0 0 46px 18px rgba(255, 218, 112, 0.58),
+        0 0 115px 52px rgba(255, 182, 74, 0.32);
+    }
+
+    .celestial-body.is-night {
+      width: 78px;
+      height: 78px;
+      background: radial-gradient(circle at 38% 38%, #ffffff 0%, #dbe8f8 58%, rgba(185, 210, 242, 0.14) 85%, transparent 100%);
+      box-shadow:
+        0 0 34px 12px rgba(198, 220, 248, 0.38),
+        0 0 85px 32px rgba(154, 186, 228, 0.18);
+    }
+
+    /* Слой 3: Типографика погоды без иконок (солнце проходит за ней) */
+    .weather-hero {
+      position: relative;
+      z-index: 3;
+      padding: 16px 20px 0;
+      text-align: left;
+      text-shadow: 0 2px 18px rgba(10, 18, 28, 0.36);
+    }
+
+    .date-tag {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-sub);
+      margin-bottom: 2px;
+    }
+
+    .temp-hero {
+      font-size: clamp(74px, 20vw, 94px);
+      font-weight: 500;
+      line-height: 0.96;
+      letter-spacing: -0.04em;
+      margin: 2px 0 8px;
+    }
+
+    .cond-hero {
+      font-size: 20px;
+      font-weight: 500;
+      color: #ffffff;
+      margin-bottom: 4px;
+    }
+
+    .meta-hero {
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--text-sub);
+    }
+
+    /* Слой 4: Прозрачный PNG-слой переднего плана (шале + высокие сосны) */
+    .layer-scene-fg {
+      position: absolute;
+      inset: 0 0 72px 0;
+      z-index: 4;
+      pointer-events: none;
+      background-size: cover;
+      background-position: center bottom;
+      background-repeat: no-repeat;
+      transition: filter 0.8s ease, opacity 0.5s ease;
+    }
+
+    /* Плавное слияние нижней кромки PNG-сцены с доком */
+    .scene-bottom-blend {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 72px;
+      height: 28px;
+      z-index: 4;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, var(--scene-bottom) 100%);
+      transition: background 0.8s ease;
+    }
+
+    /* Слой 5: Живые осадки (Canvas) */
+    #fxCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    /* Верхняя панель управления */
+    .top-bar {
+      position: relative;
+      z-index: 6;
+      padding: calc(env(safe-area-inset-top, 14px) + 8px) 16px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .loc-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: transparent;
+      border: none;
+      padding: 6px 2px;
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-shadow: 0 2px 12px rgba(10, 18, 28, 0.45);
+      cursor: pointer;
+    }
+
+    .season-pills {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      background: rgba(16, 26, 38, 0.36);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+      padding: 3px;
+    }
+
+    .season-pill {
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.78);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 5px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .season-pill.active {
+      background: rgba(255, 255, 255, 0.26);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    /* Слой 6: Нижний 16-дневный док с «перевёрнутой П» */
+    .days-dock {
+      position: relative;
+      z-index: 6;
+      width: 100%;
+      background: var(--dock-bg);
+      padding-bottom: calc(env(safe-area-inset-bottom, 10px) + 4px);
+      transition: background 0.8s ease;
+    }
+
+    .days-scroller {
+      display: flex;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+      padding: 0 8px;
+      gap: 2px;
+      align-items: stretch;
+    }
+
+    .days-scroller::-webkit-scrollbar {
+      display: none;
+    }
+
+    .day-tab {
+      position: relative;
+      flex: 0 0 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 4px 10px;
+      background: transparent;
+      border: none;
+      border-radius: 0 0 16px 16px;
+      color: rgba(255, 255, 255, 0.78);
+      cursor: pointer;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    .day-tab.active {
+      background: linear-gradient(180deg, var(--scene-bottom) 0%, rgba(255, 255, 255, 0.14) 100%);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(10, 18, 28, 0.24);
+    }
+
+    .day-name {
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.15;
+    }
+
+    .day-date {
+      font-size: 10.5px;
+      opacity: 0.78;
+      margin-bottom: 6px;
+    }
+
+    .day-ico {
+      font-size: 16px;
+      line-height: 1;
+      margin: 2px 0 6px;
+    }
+
+    .day-temps {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .day-temps span {
+      opacity: 0.72;
+      font-weight: 400;
+      margin-left: 2px;
+    }
+
+    /* Модалка поиска города */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      background: rgba(8, 14, 22, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding: calc(env(safe-area-inset-top, 20px) + 24px) 16px 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 400px;
+      background: #15202e;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 20px;
+      padding: 16px;
+    }
+
+    .search-input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: #fff;
+      font-size: 15px;
+      outline: none;
+    }
+
+    .search-results {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .search-item {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.05);
+      border: none;
+      border-radius: 10px;
+      padding: 10px 12px;
+      color: #f4f6f8;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .search-item small {
+      display: block;
+      color: #96a4b5;
+      font-size: 11px;
+      margin-top: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="appRoot">
+    <!-- Слой 1: Небо -->
+    <div class="layer-sky" id="skyLayer"></div>
+
+    <!-- Слой 2: Солнце / Луна за данными и за соснами -->
+    <div class="layer-celestial" id="sunLayer">
+      <div class="horizon-glow" id="horizonGlow"></div>
+      <div class="celestial-body" id="celestialBody"></div>
+    </div>
+
+    <!-- Верхняя панель -->
+    <div class="top-bar">
+      <button class="loc-btn" id="locBtn">
+        <span id="locLabel">Москва</span>
+        <span style="font-size:14px;opacity:.85">⌄</span>
+      </button>
+
+      <div class="season-pills" id="seasonPills">
+        <button class="season-pill active" data-season="auto">Авто</button>
+        <button class="season-pill" data-season="winter">Зима</button>
+        <button class="season-pill" data-season="spring">Весна</button>
+        <button class="season-pill" data-season="summer">Лето</button>
+        <button class="season-pill" data-season="autumn">Осень</button>
+      </div>
+    </div>
+
+    <!-- Слой 3: Типографика погоды поверх солнца -->
+    <div class="weather-hero">
+      <div class="date-tag" id="dateTag">СЕЙЧАС</div>
+      <div class="temp-hero" id="tempHero">—°</div>
+      <div class="cond-hero" id="condHero">Загрузка…</div>
+      <div class="meta-hero" id="metaHero">Ощущается —° · ↑—° ↓—°</div>
+    </div>
+
+    <!-- Слой 4: Прозрачный PNG-слой шале и сосен поверх солнца -->
+    <div class="layer-scene-fg" id="sceneFg"></div>
+    <div class="scene-bottom-blend"></div>
+
+    <!-- Слой 5: Осадки -->
+    <canvas id="fxCanvas"></canvas>
+
+    <!-- Слой 6: Нижняя лента 16 дней -->
+    <div class="days-dock" id="daysDock">
+      <div class="days-scroller" id="daysScroller"></div>
+    </div>
+  </div>
+
+  <!-- Модалка поиска города -->
+  <div class="modal-backdrop" id="searchModal">
+    <div class="modal-card">
+      <input type="text" class="search-input" id="searchInput" placeholder="Введите город или посёлок…" autocomplete="off" />
+      <div class="search-results" id="searchResults"></div>
+    </div>
+  </div>
+
+  <script>
+    // Прозрачные PNG-сцены переднего плана и базовые тона нижней кромки для каждого сезона
+    const SEASON_CONFIG = {
+      winter: {
+        img: "./assets/scene-winter.png",
+        bottomDay: "#6e869e",
+        dockDay: "#485d73",
+        bottomNight: "#223142",
+        dockNight: "#16212e"
+      },
+      spring: {
+        img: "./assets/scene-spring.png",
+        bottomDay: "#4f7356",
+        dockDay: "#344f39",
+        bottomNight: "#1f3024",
+        dockNight: "#142018"
+      },
+      summer: {
+        img: "./assets/scene-summer.png",
+        bottomDay: "#446b48",
+        dockDay: "#2d4a30",
+        bottomNight: "#1b2e1e",
+        dockNight: "#111f13"
+      },
+      autumn: {
+        img: "./assets/scene-autumn.png",
+        bottomDay: "#6b503b",
+        dockDay: "#473425",
+        bottomNight: "#2b2018",
+        dockNight: "#1c150f"
+      }
+    };
+
+    const INITIAL_LOC = { name: "Москва", lat: 55.7558, lon: 37.6173 };
+    let currentLoc = JSON.parse(localStorage.getItem("scene_weather_loc") || "null") || INITIAL_LOC;
+    let weatherData = null;
+    let selectedDayIdx = 0;
+    let manualSeason = "auto";
+
+    const sceneFg = document.getElementById("sceneFg");
+    const celestialBody = document.getElementById("celestialBody");
+    const horizonGlow = document.getElementById("horizonGlow");
+    const locLabel = document.getElementById("locLabel");
+    const dateTag = document.getElementById("dateTag");
+    const tempHero = document.getElementById("tempHero");
+    const condHero = document.getElementById("condHero");
+    const metaHero = document.getElementById("metaHero");
+    const daysScroller = document.getElementById("daysScroller");
+
+    const fxCanvas = document.getElementById("fxCanvas");
+    const fCtx = fxCanvas.getContext("2d");
+
+    function fmtTemp(n) {
+      const v = Math.round(n);
+      return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + "°";
+    }
+
+    function mapWmo(code) {
+      if (code === 0) return { type: "clear", label: "Ясно", ico: "☀️" };
+      if (code === 1 || code === 2) return { type: "partly", label: code === 1 ? "Малооблачно" : "Переменная облачность", ico: "⛅️" };
+      if (code === 3) return { type: "cloudy", label: "Облачно", ico: "☁️" };
+      if (code === 45 || code === 48) return { type: "fog", label: "Туман", ico: "🌫" };
+      if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return { type: "rain", label: "Дождь", ico: "🌧" };
+      if ([56, 57, 66, 67].includes(code)) return { type: "sleet", label: "Снег с дождём", ico: "🌨" };
+      if ([71, 73, 75, 77, 85, 86].includes(code)) return { type: "snow", label: "Небольшой снег", ico: "❄️" };
+      if ([95, 96, 99].includes(code)) return { type: "storm", label: "Гроза", ico: "⛈" };
+      return { type: "cloudy", label: "Облачно", ico: "☁️" };
+    }
+
+    function detectSeasonByDate(isoDate) {
+      if (manualSeason !== "auto") return manualSeason;
+      const d = isoDate ? new Date(isoDate + "T12:00:00") : new Date();
+      const m = d.getMonth() + 1;
+      if (m === 12 || m <= 2) return "winter";
+      if (m >= 3 && m <= 5) return "spring";
+      if (m >= 6 && m <= 8) return "summer";
+      return "autumn";
+    }
+
+    /**
+     * Расчёт графика солнца/луны и палитры неба по времени суток, рассвету/закату и облачности
+     */
+    function updateSkyAndSun(dayIdx, weatherType, season) {
+      const daily = weatherData.daily;
+      const cur = weatherData.current;
+      const cfg = SEASON_CONFIG[season] || SEASON_CONFIG.winter;
+
+      let sunProgress = 0.56; // Для будущих дней показываем середину светового дня
+      let isNight = false;
+      let nightProgress = 0.5;
+
+      if (dayIdx === 0 && daily.sunrise?.[0] && daily.sunset?.[0]) {
+        const nowMs = new Date(cur.time).getTime();
+        const srMs = new Date(daily.sunrise[0]).getTime();
+        const ssMs = new Date(daily.sunset[0]).getTime();
+
+        if (nowMs >= srMs && nowMs <= ssMs) {
+          isNight = false;
+          sunProgress = Math.max(0.03, Math.min(0.97, (nowMs - srMs) / (ssMs - srMs)));
+        } else {
+          isNight = true;
+          // Ночной прогресс луны (от заката до следующего рассвета)
+          const nextSrMs = daily.sunrise?.[1] ? new Date(daily.sunrise[1]).getTime() : srMs + 86400000;
+          if (nowMs > ssMs) {
+            nightProgress = Math.max(0.05, Math.min(0.95, (nowMs - ssMs) / Math.max(1, nextSrMs - ssMs)));
+          } else {
+            const prevSsMs = ssMs - 86400000;
+            nightProgress = Math.max(0.05, Math.min(0.95, (nowMs - prevSsMs) / Math.max(1, srMs - prevSsMs)));
+          }
+        }
+      }
+
+      const activeProg = isNight ? nightProgress : sunProgress;
+
+      // Дуга движения солнца/луны по небу (проходит за цифрами погоды и за высокими соснами)
+      const xPct = 16 + activeProg * 68;
+      const arc = Math.sin(activeProg * Math.PI);
+      const yPct = 50 - arc * 26; // От 50% у горизонта (рассвет/закат) до 24% в зените
+
+      document.documentElement.style.setProperty("--sun-x", `${xPct.toFixed(1)}%`);
+      document.documentElement.style.setProperty("--sun-y", `${yPct.toFixed(1)}%`);
+      celestialBody.classList.toggle("is-night", isNight);
+
+      const overcast = ["cloudy", "fog", "rain", "sleet", "snow", "storm"].includes(weatherType);
+      const isGoldenHour = !isNight && (sunProgress < 0.22 || sunProgress > 0.78);
+
+      // Видимость солнца/луны при облачности
+      celestialBody.style.opacity = overcast ? (isNight ? "0.22" : "0.32") : "1";
+      horizonGlow.style.opacity = overcast ? "0.18" : isNight ? "0.28" : "0.95";
+
+      // Подбор небесного градиента под фазу солнца и погоду
+      let skyTop, skyMid, skyBot, glowColor;
+
+      if (isNight) {
+        skyTop = "#09111e";
+        skyMid = "#132238";
+        skyBot = "#1e324d";
+        glowColor = "rgba(150, 185, 230, 0.25)";
+      } else if (overcast) {
+        skyTop = "#33475b";
+        skyMid = "#536b82";
+        skyBot = "#768da3";
+        glowColor = "rgba(210, 222, 235, 0.22)";
+      } else if (isGoldenHour) {
+        // Рассвет или закат: глубокий синий верх и тёплый персиково-золотой горизонт
+        skyTop = "#26466d";
+        skyMid = "#6f7d96";
+        skyBot = "#e29d6b";
+        glowColor = "rgba(255, 186, 108, 0.72)";
+      } else if (season === "summer" || season === "spring") {
+        // Яркий ясный день весной и летом
+        skyTop = "#1b64a8";
+        skyMid = "#4996d4";
+        skyBot = "#94c9eb";
+        glowColor = "rgba(255, 236, 178, 0.55)";
+      } else if (season === "autumn") {
+        // Золотисто-голубой осенний день
+        skyTop = "#285d94";
+        skyMid = "#5f93bf";
+        skyBot = "#c7b299";
+        glowColor = "rgba(255, 214, 145, 0.6)";
+      } else {
+        // Ясный зимний день с морозным золотым горизонтом
+        skyTop = "#245587";
+        skyMid = "#5689b8";
+        skyBot = "#b8cde0";
+        glowColor = "rgba(255, 222, 158, 0.62)";
+      }
+
+      document.documentElement.style.setProperty("--sky-top", skyTop);
+      document.documentElement.style.setProperty("--sky-mid", skyMid);
+      document.documentElement.style.setProperty("--sky-bot", skyBot);
+      document.documentElement.style.setProperty("--glow-color", glowColor);
+
+      // Подсветка и тонировка самого PNG-слоя домика и сосен в зависимости от солнца
+      sceneFg.style.backgroundImage = `url("${cfg.img}")`;
+      if (isNight) {
+        sceneFg.style.filter = "brightness(0.56) contrast(1.08) saturate(0.85)";
+        document.documentElement.style.setProperty("--scene-bottom", cfg.bottomNight);
+        document.documentElement.style.setProperty("--dock-bg", cfg.dockNight);
+      } else if (overcast) {
+        sceneFg.style.filter = "brightness(0.84) saturate(0.84) contrast(0.98)";
+        document.documentElement.style.setProperty("--scene-bottom", cfg.bottomDay);
+        document.documentElement.style.setProperty("--dock-bg", cfg.dockDay);
+      } else if (isGoldenHour) {
+        sceneFg.style.filter = "brightness(0.96) sepia(0.14) saturate(1.12)";
+        document.documentElement.style.setProperty("--scene-bottom", cfg.bottomDay);
+        document.documentElement.style.setProperty("--dock-bg", cfg.dockDay);
+      } else {
+        sceneFg.style.filter = "brightness(1.03) saturate(1.06)";
+        document.documentElement.style.setProperty("--scene-bottom", cfg.bottomDay);
+        document.documentElement.style.setProperty("--dock-bg", cfg.dockDay);
+      }
+    }
+
+    // Слой 5: Canvas-анимация осадков
+    let particles = [];
+    let activeWeatherType = "clear";
+    let flashAlpha = 0;
+
+    function resizeFxCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      fxCanvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      fxCanvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    }
+
+    function setWeatherParticles(type) {
+      activeWeatherType = type;
+      particles = [];
+      flashAlpha = 0;
+      const w = fxCanvas.width;
+      const h = fxCanvas.height;
+      const dpr = window.devicePixelRatio || 1;
+      let count = 0;
+      if (type === "rain" || type === "storm") count = 90;
+      else if (type === "sleet") count = 80;
+      else if (type === "snow") count = 65;
+
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: (type === "snow" ? 1.8 + Math.random() * 3.2 : 1.4) * dpr,
+          vy: (type === "snow" ? 1 + Math.random() * 1.6 : 10 + Math.random() * 6) * dpr,
+          vx: (type === "snow" ? -0.4 + Math.random() * 0.8 : -2) * dpr,
+          alpha: 0.35 + Math.random() * 0.5
+        });
+      }
+    }
+
+    function animateFx() {
+      fCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+      const dpr = window.devicePixelRatio || 1;
+
+      if (activeWeatherType === "storm" && Math.random() < 0.004) flashAlpha = 0.24;
+      if (flashAlpha > 0.005) {
+        fCtx.fillStyle = `rgba(225, 238, 255, ${flashAlpha})`;
+        fCtx.fillRect(0, 0, fxCanvas.width, fxCanvas.height);
+        flashAlpha *= 0.88;
+      }
+
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        if (p.y > fxCanvas.height) { p.y = -10; p.x = Math.random() * fxCanvas.width; }
+        if (p.x < 0) p.x = fxCanvas.width;
+        if (p.x > fxCanvas.width) p.x = 0;
+
+        if (activeWeatherType === "snow") {
+          fCtx.fillStyle = `rgba(255, 255, 255, ${p.alpha})`;
+          fCtx.beginPath();
+          fCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          fCtx.fill();
+        } else {
+          fCtx.strokeStyle = `rgba(200, 232, 255, ${p.alpha})`;
+          fCtx.lineWidth = 1.4 * dpr;
+          fCtx.beginPath();
+          fCtx.moveTo(p.x, p.y);
+          fCtx.lineTo(p.x + p.vx * 1.6, p.y + p.vy * 1.6);
+          fCtx.stroke();
+        }
+      }
+      requestAnimationFrame(animateFx);
+    }
+
+    function renderSelectedDay(idx) {
+      if (!weatherData) return;
+      selectedDayIdx = idx;
+      const daily = weatherData.daily;
+      const cur = weatherData.current;
+      const isoDate = daily.time[idx];
+
+      const isToday = idx === 0;
+      const code = isToday ? cur.weather_code : daily.weather_code[idx];
+      const wInfo = mapWmo(code);
+      const tMain = isToday ? cur.temperature_2m : daily.temperature_2m_max[idx];
+      const tFeels = isToday ? cur.apparent_temperature : daily.apparent_temperature_max[idx];
+      const tMax = daily.temperature_2m_max[idx];
+      const tMin = daily.temperature_2m_min[idx];
+
+      const dObj = new Date(isoDate + "T12:00:00");
+      dateTag.textContent = isToday
+        ? "СЕЙЧАС"
+        : dObj.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "long" }).toUpperCase();
+
+      tempHero.textContent = fmtTemp(tMain);
+      condHero.textContent = wInfo.label;
+      metaHero.textContent = `Ощущается ${fmtTemp(tFeels)} · ↑${fmtTemp(tMax)} ↓${fmtTemp(tMin)}`;
+
+      const season = detectSeasonByDate(isoDate);
+      updateSkyAndSun(idx, wInfo.type, season);
+      setWeatherParticles(wInfo.type);
+
+      document.querySelectorAll(".day-tab").forEach((el, i) => {
+        el.classList.toggle("active", i === idx);
+      });
+    }
+
+    function buildDaysDock() {
+      const daily = weatherData.daily;
+      daysScroller.innerHTML = "";
+      daily.time.forEach((iso, idx) => {
+        const d = new Date(iso + "T12:00:00");
+        const dayName = idx === 0 ? "Сегодня" : d.toLocaleDateString("ru-RU", { weekday: "short" });
+        const dayDate = d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }).replace(".", "");
+        const wMeta = mapWmo(daily.weather_code[idx]);
+
+        const btn = document.createElement("button");
+        btn.className = "day-tab" + (idx === selectedDayIdx ? " active" : "");
+        btn.innerHTML = `
+          <div>
+            <div class="day-name">${dayName}</div>
+            <div class="day-date">${dayDate}</div>
+          </div>
+          <div class="day-ico">${wMeta.ico}</div>
+          <div class="day-temps">${fmtTemp(daily.temperature_2m_max[idx])}<span>${fmtTemp(daily.temperature_2m_min[idx])}</span></div>
+        `;
+        btn.addEventListener("click", () => renderSelectedDay(idx));
+        daysScroller.appendChild(btn);
+      });
+    }
+
+    async function loadWeather() {
+      locLabel.textContent = currentLoc.name;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${currentLoc.lat}&longitude=${currentLoc.lon}&timezone=auto&forecast_days=16&current=temperature_2m,apparent_temperature,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,sunrise,sunset`;
+      const res = await fetch(url);
+      weatherData = await res.json();
+      buildDaysDock();
+      renderSelectedDay(0);
+    }
+
+    document.getElementById("seasonPills").addEventListener("click", (e) => {
+      const btn = e.target.closest(".season-pill");
+      if (!btn) return;
+      manualSeason = btn.dataset.season;
+      document.querySelectorAll(".season-pill").forEach(b => b.classList.toggle("active", b === btn));
+      renderSelectedDay(selectedDayIdx);
+    });
+
+    const searchModal = document.getElementById("searchModal");
+    const searchInput = document.getElementById("searchInput");
+    const searchResults = document.getElementById("searchResults");
+
+    document.getElementById("locBtn").addEventListener("click", () => {
+      searchModal.classList.add("open");
+      searchInput.value = "";
+      searchResults.innerHTML = "";
+      setTimeout(() => searchInput.focus(), 80);
+    });
+
+    searchModal.addEventListener("click", (e) => {
+      if (e.target === searchModal) searchModal.classList.remove("open");
+    });
+
+    let searchTimer = null;
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      const q = searchInput.value.trim();
+      if (q.length < 2) { searchResults.innerHTML = ""; return; }
+      searchTimer = setTimeout(async () => {
+        const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=ru&format=json`);
+        const data = await r.json();
+        searchResults.innerHTML = "";
+        (data.results || []).forEach(item => {
+          const b = document.createElement("button");
+          b.className = "search-item";
+          b.innerHTML = `${item.name}<small>${[item.admin1, item.country].filter(Boolean).join(", ")}</small>`;
+          b.addEventListener("click", () => {
+            currentLoc = { name: item.name, lat: item.latitude, lon: item.longitude };
+            localStorage.setItem("scene_weather_loc", JSON.stringify(currentLoc));
+            searchModal.classList.remove("open");
+            loadWeather();
+          });
+          searchResults.appendChild(b);
+        });
+      }, 280);
+    });
+
+    window.addEventListener("resize", resizeFxCanvas);
+    resizeFxCanvas();
+    animateFx();
+    loadWeather();
+  </script>
+</body>
+</html>
